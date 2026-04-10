@@ -1,0 +1,10 @@
+{
+  "name": "jobfusion-linkedin-helper",
+  "version": "0.1.0",
+  "private": true,
+  "main": "server.js",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "linkedin-jobs-api": "latest"
+  }
+}

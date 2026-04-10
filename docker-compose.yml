@@ -1,0 +1,127 @@
+services:
+  api:
+    build:
+      context: ./apps/api
+    container_name: jobfusion-api
+    env_file:
+      - ./apps/api/.env.example
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      minio:
+        condition: service_started
+      opensearch:
+        condition: service_started
+    volumes:
+      - ./apps/api:/code
+    working_dir: /code
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
+
+  worker:
+    build:
+      context: ./apps/api
+    container_name: jobfusion-worker
+    env_file:
+      - ./apps/api/.env.example
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      minio:
+        condition: service_started
+    volumes:
+      - ./apps/api:/code
+    working_dir: /code
+    command: celery -A app.celery_app.celery_app worker --loglevel=info
+
+  linkedin-helper:
+    image: node:22-alpine
+    container_name: jobfusion-linkedin-helper
+    working_dir: /app
+    volumes:
+      - ./apps/api/node_runtime/linkedin_helper:/app
+    command: sh -c "npm install && node server.js"
+
+  web:
+    image: node:22-alpine
+    container_name: jobfusion-web
+    depends_on:
+      - api
+    ports:
+      - "3000:3000"
+    working_dir: /app
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000/api
+    volumes:
+      - ./apps/web:/app
+    command: sh -c "npm install && npm run start -- --hostname 0.0.0.0 --port 3000"
+
+  db:
+    image: postgres:16
+    container_name: jobfusion-db
+    environment:
+      POSTGRES_DB: jobfusion
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d jobfusion"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7
+    container_name: jobfusion-redis
+    ports:
+      - "6379:6379"
+
+  minio:
+    image: minio/minio:latest
+    container_name: jobfusion-minio
+    environment:
+      MINIO_ROOT_USER: minio
+      MINIO_ROOT_PASSWORD: miniosecret
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+
+  createbucket:
+    image: minio/mc:latest
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      until (/usr/bin/mc alias set local http://minio:9000 minio miniosecret) do echo 'waiting for minio' && sleep 1; done;
+      /usr/bin/mc mb local/jobfusion-dev --ignore-existing;
+      /usr/bin/mc anonymous set none local/jobfusion-dev;
+      exit 0;
+      "
+
+  opensearch:
+    image: opensearchproject/opensearch:2.18.0
+    container_name: jobfusion-opensearch
+    environment:
+      discovery.type: single-node
+      plugins.security.disabled: "true"
+      OPENSEARCH_INITIAL_ADMIN_PASSWORD: "SailorRiver!47Quartz"
+      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+    ports:
+      - "9200:9200"
+
+volumes:
+  postgres_data:
+  minio_data:
